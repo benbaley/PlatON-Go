@@ -646,6 +646,7 @@ func (evm *EVM) create(caller ContractRef, codeAndHash *codeAndHash, gas uint64,
 
 		if contract.UseGas(createDataGas) {
 			evm.StateDB.SetCode(address, ret)
+			evm.auditLegacyWasmResources("deploy", address, ret)
 		} else {
 			err = ErrCodeStoreOutOfGas
 		}

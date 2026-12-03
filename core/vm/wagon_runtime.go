@@ -1702,6 +1702,7 @@ func MigrateInnerContract(proc *exec.Process, newAddr, val, valLen, callCost, ca
 		createDataGas := uint64(len(ret)) * params.CreateWasmDataGas
 		if contract.UseGas(createDataGas) {
 			ctx.evm.StateDB.SetCode(newContract, ret)
+			ctx.evm.auditLegacyWasmResources("deploy", newContract, ret)
 		} else {
 			err = ErrCodeStoreOutOfGas
 		}
@@ -2356,6 +2357,7 @@ func CreateContract(proc *exec.Process, newAddr, val, valLen, callCost, callCost
 		createDataGas := uint64(len(ret)) * params.CreateWasmDataGas
 		if contract.UseGas(createDataGas) {
 			ctx.evm.StateDB.SetCode(newContract, ret)
+			ctx.evm.auditLegacyWasmResources("migrate", newContract, ret)
 		} else {
 			err = ErrCodeStoreOutOfGas
 		}

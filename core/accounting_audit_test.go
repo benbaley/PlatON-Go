@@ -22,7 +22,47 @@ import (
 	"github.com/PlatONnetwork/PlatON-Go/internal/syncx"
 	"github.com/PlatONnetwork/PlatON-Go/trie"
 	"github.com/prometheus/tsdb/fileutil"
+	"github.com/stretchr/testify/require"
 )
+
+func TestAccountingAuditExportsLegacyWasmResourceHits(t *testing.T) {
+	db := rawdb.NewMemoryDatabase()
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	audit := newAccountingAudit(db, path)
+	height := uint64(23)
+	block := types.NewBlockWithHeader(&types.Header{Number: new(big.Int).SetUint64(height)})
+	txHash, codeHash := common.Hash{1}, common.Hash{2}
+	hit := hawkingaudit.Event{
+		Kind: hawkingaudit.LegacyWASMResourceLimit, Operation: "call", CodeHash: codeHash.Hex(),
+		Contract: common.Address{0x83}.Hex(), Reason: "WASM initial table exceeds limit",
+	}
+	batch := db.NewBatch()
+	require.NoError(t, audit.stage(batch, block, []hawkingaudit.Observation{
+		{Phase: hawkingaudit.Transaction, TxHash: txHash, Event: hit},
+		{Phase: hawkingaudit.EndBlock, Event: hawkingaudit.Event{Kind: "existing_event"}},
+	}))
+	require.NoError(t, batch.Write())
+	_, err := audit.flushPending(height-1, nil)
+	require.NoError(t, err)
+	_, err = os.Stat(path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	rawdb.WriteCanonicalHash(db, block.Hash(), height)
+	_, err = audit.flushPending(height, nil)
+	require.NoError(t, err)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var wasmHit, accountingHit hawkingaudit.Event
+	require.NoError(t, decoder.Decode(&wasmHit))
+	require.NoError(t, decoder.Decode(&accountingHit))
+	hit.Position = hawkingaudit.Position{
+		BlockHash: block.Hash(), BlockNumber: height, TxHash: txHash.Hex(), Phase: hawkingaudit.Transaction,
+	}
+	hit.ID = block.Hash().Hex() + "/wasm/0/" + hit.Kind
+	require.Equal(t, hit, wasmHit)
+	require.Equal(t, block.Hash().Hex()+"/0/existing_event", accountingHit.ID)
+}
 
 func TestAccountingAuditCanonicalRewardPayments(t *testing.T) {
 	db := rawdb.NewMemoryDatabase()

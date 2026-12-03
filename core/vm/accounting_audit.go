@@ -2,12 +2,59 @@ package vm
 
 import (
 	"bytes"
+	"fmt"
 	"math/big"
+	"os"
+
+	lru "github.com/hashicorp/golang-lru"
 
 	"github.com/PlatONnetwork/PlatON-Go/common"
 	"github.com/PlatONnetwork/PlatON-Go/common/hawkingaudit"
+	"github.com/PlatONnetwork/PlatON-Go/crypto"
 	"github.com/PlatONnetwork/PlatON-Go/rlp"
+	"github.com/PlatONnetwork/PlatON-Go/x/gov"
 )
+
+const hawkingWasmAuditEnv = "PLATON_HAWKING_WASM_AUDIT"
+
+// Cache resource verdicts, including passes, independently of compiled modules.
+var wasmAuditResults, _ = lru.New(1024)
+
+func (evm *EVM) auditLegacyWasmResources(operation string, codeAddr common.Address, code []byte) {
+	if len(code) < InterpTypeLen || os.Getenv(hawkingWasmAuditEnv) != "1" || evm.Config.Simulation ||
+		!CanUseWASMInterp(code) || !hawkingaudit.Enabled(evm.StateDB) || evm.StateDB.TxHash() == (common.Hash{}) ||
+		gov.HawkingActive(evm.ChainConfig(), evm.Context.BlockNumber, evm.StateDB) {
+		return
+	}
+	codeHash := crypto.Keccak256Hash(code)
+	result, cached := wasmAuditResults.Get(codeHash)
+	if !cached {
+		result = wasmAuditRejection(code)
+		wasmAuditResults.Add(codeHash, result)
+	}
+	if reason := result.(string); reason != "" {
+		hawkingaudit.Record(evm.StateDB, hawkingaudit.Event{
+			Kind: hawkingaudit.LegacyWASMResourceLimit, Operation: operation,
+			Contract: codeAddr.Hex(), CodeHash: codeHash.Hex(), Reason: reason,
+		})
+	}
+}
+
+func wasmAuditRejection(code []byte) (reason string) {
+	// A diagnostic failure must never escape into historical execution.
+	defer func() {
+		if r := recover(); r != nil {
+			reason = fmt.Sprintf("WASM resource precheck panicked: %v", r)
+		}
+	}()
+	if err := checkChainWasmResources(code); err != nil {
+		if limit, ok := err.(wasmModuleLimitError); ok {
+			return string(limit)
+		}
+		return err.Error()
+	}
+	return ""
+}
 
 func (evm *EVM) auditReadOnlyTransfer(operation string, from, to common.Address, amount *big.Int) {
 	if evm.auditReadOnly && amount.Sign() > 0 {

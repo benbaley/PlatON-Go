@@ -186,6 +186,9 @@ func (engine *wagonEngine) Run(input []byte, readOnly bool) ([]byte, error) {
 	if engine.Contract().DeployContract {
 		return engine.Contract().Code, err
 	}
+	if err == nil && engine.contract.CodeAddr != nil {
+		engine.evm.auditLegacyWasmResources("call", *engine.contract.CodeAddr, engine.contract.Code)
+	}
 
 	return ret, err
 }
@@ -424,14 +427,18 @@ func (engine *wagonEngine) makeModuleWithCall() (*exec.CompiledModule, int64, er
 func (engine *wagonEngine) compileChainModule(verify bool) (*exec.CompiledModule, error) {
 	code := engine.Contract().Code
 	if gov.HawkingActive(engine.evm.ChainConfig(), engine.evm.Context.BlockNumber, engine.evm.StateDB) {
-		if len(code) > params.MaxCodeSize {
-			return nil, ErrMaxCodeSizeExceeded
-		}
-		if err := checkWasmModuleResources(context.Background(), code); err != nil {
+		if err := checkChainWasmResources(code); err != nil {
 			return nil, err
 		}
 	}
 	return ReadWasmModule(code, verify)
+}
+
+func checkChainWasmResources(code []byte) error {
+	if len(code) > params.MaxCodeSize {
+		return ErrMaxCodeSizeExceeded
+	}
+	return checkWasmModuleResources(context.Background(), code)
 }
 
 func (engine *wagonEngine) isReadOnly() bool {

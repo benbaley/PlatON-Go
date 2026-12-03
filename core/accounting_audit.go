@@ -237,13 +237,21 @@ func (a *accountingAudit) resolve(batch ethdb.Batch, number uint64, hash common.
 		before, after rewardAuditMarker
 	}
 	rewards := make(map[rewardAuditKey]rewardState)
-	for index, observation := range observations {
+	var accountingIndex, wasmIndex int
+	for _, observation := range observations {
 		position := hawkingaudit.Position{BlockNumber: number, BlockHash: hash, Phase: observation.Phase}
 		if observation.TxHash != (common.Hash{}) {
 			position.TxHash = observation.TxHash.Hex()
 		}
 		event := observation.Event
 		event.Position = position
+		if event.Kind == hawkingaudit.LegacyWASMResourceLimit {
+			// Keep the existing accounting event IDs stable with the WASM audit enabled.
+			event.ID = fmt.Sprintf("%s/wasm/%d/%s", hash.Hex(), wasmIndex, event.Kind)
+			wasmIndex++
+			events = append(events, event)
+			continue
+		}
 		if update := observation.Reward; update != nil {
 			key := rewardAuditKey{node: update.Node, stakingBlock: update.StakingBlock}
 			current, ok := rewards[key]
@@ -258,9 +266,10 @@ func (a *accountingAudit) resolve(batch ethdb.Batch, number uint64, hash common.
 			rewards[key] = current
 		}
 		if event.Kind != "" {
-			event.ID = fmt.Sprintf("%s/%d/%s", hash.Hex(), index, event.Kind)
+			event.ID = fmt.Sprintf("%s/%d/%s", hash.Hex(), accountingIndex, event.Kind)
 			events = append(events, event)
 		}
+		accountingIndex++
 	}
 	for key, state := range rewards {
 		if state.before == state.after {

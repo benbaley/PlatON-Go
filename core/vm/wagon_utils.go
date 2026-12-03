@@ -3,7 +3,6 @@ package vm
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/PlatONnetwork/wagon/disasm"
@@ -17,7 +16,11 @@ import (
 )
 
 var simulationWasmCompilations = make(chan struct{}, 2)
-var errWasmModuleLimit = errors.New("WASM module resource limit exceeded")
+
+// Keep the VM error text and expose the specific check to the replay audit.
+type wasmModuleLimitError string
+
+func (wasmModuleLimitError) Error() string { return "WASM module resource limit exceeded" }
 
 func compileSimulationWasm(ctx context.Context, code []byte) (*lru.WasmModule, error) {
 	if ctx == nil {
@@ -84,7 +87,7 @@ func ReadWasmModule(Code []byte, verify bool) (*exec.CompiledModule, error) {
 
 func readSimulationWasmModule(ctx context.Context, code []byte) (*lru.WasmModule, error) {
 	if err := checkWasmModuleResources(ctx, code); err != nil {
-		if err == errWasmModuleLimit {
+		if _, ok := err.(wasmModuleLimitError); ok {
 			return nil, ErrWASMSimulationLimit
 		}
 		return nil, err
@@ -142,20 +145,20 @@ func checkWasmModuleResources(ctx context.Context, code []byte) error {
 			return fmt.Errorf("multiple WASM tables")
 		}
 		if len(m.Table.Entries) == 1 && m.Table.Entries[0].Limits.Initial > maxTableEntries {
-			return errWasmModuleLimit
+			return wasmModuleLimitError(fmt.Sprintf("WASM initial table exceeds %d entries", maxTableEntries))
 		}
 	}
 	var dataGrowth, tableGrowth wasmSegmentGrowth
 	if m.Data != nil {
 		for _, segment := range m.Data.Entries {
-			if err := dataGrowth.check(m, segment.Offset, len(segment.Data), memoryLimit); err != nil {
+			if err := dataGrowth.check(m, segment.Offset, len(segment.Data), memoryLimit, "data"); err != nil {
 				return err
 			}
 		}
 	}
 	if m.Elements != nil {
 		for _, segment := range m.Elements.Entries {
-			if err := tableGrowth.check(m, segment.Offset, len(segment.Elems), maxTableEntries); err != nil {
+			if err := tableGrowth.check(m, segment.Offset, len(segment.Elems), maxTableEntries, "table"); err != nil {
 				return err
 			}
 		}
@@ -197,7 +200,7 @@ type wasmSegmentGrowth struct {
 	length, total uint64
 }
 
-func (g *wasmSegmentGrowth) check(m *wasm.Module, expr []byte, size int, limit uint64) error {
+func (g *wasmSegmentGrowth) check(m *wasm.Module, expr []byte, size int, limit uint64, segment string) error {
 	v, err := m.ExecInitExpr(expr)
 	if err != nil {
 		return err
@@ -211,7 +214,7 @@ func (g *wasmSegmentGrowth) check(m *wasm.Module, expr []byte, size int, limit u
 		g.length = end
 		g.total += end
 		if g.total > 4*limit {
-			return errWasmModuleLimit
+			return wasmModuleLimitError("WASM " + segment + " segment initialization exceeds its cumulative allocation limit")
 		}
 	}
 	return nil

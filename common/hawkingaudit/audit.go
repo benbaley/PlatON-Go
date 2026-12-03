@@ -14,6 +14,8 @@ const (
 	Transaction = "transaction"
 	BeginBlock  = "begin_block"
 	EndBlock    = "end_block"
+
+	LegacyWASMResourceLimit = "legacy_wasm_resource_limit"
 )
 
 type Position struct {
@@ -35,6 +37,8 @@ type Event struct {
 	Account         string          `json:"account,omitempty"`
 	Contract        string          `json:"contract,omitempty"`
 	FrameAddress    string          `json:"frameAddress,omitempty"`
+	CodeHash        string          `json:"codeHash,omitempty"`
+	Reason          string          `json:"reason,omitempty"`
 	From            string          `json:"from,omitempty"`
 	To              string          `json:"to,omitempty"`
 	ExpectedPayer   string          `json:"expectedPayer,omitempty"`
